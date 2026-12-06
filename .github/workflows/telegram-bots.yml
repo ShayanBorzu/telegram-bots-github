@@ -2,7 +2,7 @@ name: Telegram bots
 
 on:
   schedule:
-    # Every 15 minutes, at odd minutes: GitHub delays jobs queued at the top of the hour.
+    # GitHub delays jobs queued at the top of the hour.
     - cron: "7 * * * *"
   workflow_dispatch:
     inputs:
