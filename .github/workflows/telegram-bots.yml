@@ -29,6 +29,7 @@ jobs:
       Bot__RunOnce: "true"
       Bot__Token: ${{ secrets.TELEGRAM_BOT_TOKEN }}
       Bot__DryRun: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+      Bot__InitialPostCount: "0"
 
     steps:
       - uses: actions/checkout@v4
