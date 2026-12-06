@@ -1,0 +1,8 @@
+bin/
+obj/
+posts.json
+posts.json.tmp
+posts.json.corrupt
+logs/
+bot.lock
+appsettings.Production.json

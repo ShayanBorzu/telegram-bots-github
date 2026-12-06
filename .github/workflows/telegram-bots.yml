@@ -1,0 +1,106 @@
+name: Telegram bots
+
+on:
+  schedule:
+    # Every 15 minutes, at odd minutes: GitHub delays jobs queued at the top of the hour.
+    - cron: "7,22,37,52 * * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Preview only: show what would be posted, send nothing, save nothing"
+        type: boolean
+        default: true
+
+# Never run two checks at once: that could post the same item twice.
+concurrency:
+  group: telegram-bots
+  cancel-in-progress: false
+
+permissions:
+  contents: write   # lets the workflow save its "already posted" list on the `state` branch
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+      Bot__RunOnce: "true"
+      Bot__Token: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      Bot__DryRun: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "9.0.x"
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ hashFiles('**/*.csproj') }}
+
+      # The list of already-posted links lives on a separate `state` branch, so the main branch stays clean.
+      - name: Restore state
+        run: |
+          mkdir -p state
+          if git fetch --quiet --depth 1 origin state 2>/dev/null; then
+            for f in hafez.json artu.json; do
+              git show "FETCH_HEAD:$f" > "state/$f" 2>/dev/null || rm -f "state/$f"
+            done
+          fi
+          ls -la state
+
+      - name: Hafez bot
+        id: hafez
+        continue-on-error: true
+        working-directory: HafezTelegramBot
+        env:
+          Bot__ChannelId: ${{ secrets.HAFEZ_CHANNEL_ID }}
+          Bot__DataFile: ${{ github.workspace }}/state/hafez.json
+        run: dotnet run -c Release
+
+      - name: Shiraz Artu bot
+        id: artu
+        continue-on-error: true
+        working-directory: ShirazArtuTelegramBot
+        env:
+          Bot__ChannelId: ${{ secrets.ARTU_CHANNEL_ID }}
+          Bot__DataFile: ${{ github.workspace }}/state/artu.json
+        run: dotnet run -c Release
+
+      - name: Save state
+        if: ${{ always() && !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          repo_url="https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          tmp="$(mktemp -d)"
+          if git ls-remote --exit-code --heads "$repo_url" state > /dev/null 2>&1; then
+            git clone --quiet --depth 1 --branch state "$repo_url" "$tmp"
+          else
+            git init --quiet "$tmp"
+            git -C "$tmp" checkout --quiet -b state
+            git -C "$tmp" remote add origin "$repo_url"
+          fi
+          cp state/*.json "$tmp"/ 2>/dev/null || true
+          cd "$tmp"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "State unchanged"
+          else
+            git commit --quiet -m "Update state"
+            git push --quiet origin state
+          fi
+
+      - name: Report failures
+        if: ${{ steps.hafez.outcome == 'failure' || steps.artu.outcome == 'failure' }}
+        run: |
+          echo "A bot step failed, see its log above."
+          exit 1
